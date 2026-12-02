@@ -4,6 +4,7 @@ import { ComparePlayers } from "./ComparePlayers";
 import { LineupOptimizer } from "./LineupOptimizer";
 import { currentNflWeek, getWeeksRemaining } from "./nflWeek";
 import {
+  compareAddPlayerHref,
   currentPage,
   currentRankingsPosition,
   currentRankingType,
@@ -13,7 +14,7 @@ import {
   type PositionFilter,
   type RankingType,
 } from "./routes";
-import { readStorageJson, removeStorageItem, writeStorageJson } from "./storage";
+import { useUserSettings } from "./useUserSettings";
 import {
   formatStat,
   getPointsBreakdown,
@@ -23,7 +24,6 @@ import {
   type BreakdownItem,
   type ScoringFormat,
   type ScoringSettingKey,
-  type ScoringSettings,
 } from "./scoring";
 import {
   getPlayerProjections,
@@ -97,96 +97,6 @@ function formatPoints(points: number) {
   return `${points >= 0 ? "+" : "−"}${Math.abs(points).toFixed(2)}`;
 }
 
-const scoringStorageKey = "fantasy-scoring-settings";
-const excludedPlayersStorageKey = "fantasy-excluded-players";
-/** Older versions saved settings in cookies (same names) or exclusions by name; migrated on load. */
-const scoringCookieName = "fantasy-scoring-settings";
-const excludedPlayersCookieName = "fantasy-excluded-players";
-const legacyExcludedNamesStorageKey = "fantasy-omitted-players";
-
-/**
- * Details are saved with each excluded ID so the Excluded players dropdown can list them
- * even if they're missing from a later week's projections.
- */
-type ExcludedPlayer = Pick<Player, "id" | "name" | "position" | "team">;
-
-function readCookie(name: string): string | null {
-  const cookie = document.cookie.split("; ").find((item) => item.startsWith(`${name}=`));
-  return cookie ? decodeURIComponent(cookie.slice(name.length + 1)) : null;
-}
-
-function deleteCookie(name: string) {
-  document.cookie = `${name}=; Path=/; Max-Age=0; SameSite=Lax`;
-}
-
-function isExcludedPlayer(value: unknown): value is ExcludedPlayer {
-  if (typeof value !== "object" || value === null) return false;
-  const entry = value as Record<string, unknown>;
-  return (
-    typeof entry.id === "string" &&
-    typeof entry.name === "string" &&
-    typeof entry.team === "string" &&
-    excludedPositions.some((item) => item !== "ALL" && item === entry.position)
-  );
-}
-
-function readExcludedPlayers(): {
-  players: ExcludedPlayer[];
-  /** From older versions: IDs (cookie) and names that need player details from the API. */
-  pendingIds: string[];
-  pendingNames: string[];
-} {
-  const stored = readStorageJson(excludedPlayersStorageKey);
-  const players = Array.isArray(stored) ? stored.filter(isExcludedPlayer) : [];
-
-  const cookieIds = readCookie(excludedPlayersCookieName)?.split(",").filter(Boolean) ?? [];
-  const pendingIds = cookieIds.filter((id) => !players.some((player) => player.id === id));
-
-  const legacyNames = readStorageJson(legacyExcludedNamesStorageKey);
-  const pendingNames = Array.isArray(legacyNames)
-    ? legacyNames.filter((name): name is string => typeof name === "string")
-    : [];
-
-  return { players, pendingIds, pendingNames };
-}
-
-function isScoringFormat(value: unknown): value is ScoringFormat {
-  return value === "PPR" || value === "Half PPR" || value === "Standard" || value === "Custom";
-}
-
-/**
- * Saved settings with any missing or invalid values (e.g. settings saved before the D/ST
- * fields existed) filled from the format's preset; PPR for Custom. Null if not an object.
- */
-function completeScoringSettings(value: unknown, format: ScoringFormat): ScoringSettings | null {
-  if (typeof value !== "object" || value === null) return null;
-  const saved = value as Record<string, unknown>;
-  const settings: ScoringSettings = { ...scoringPresets[format === "Custom" ? "PPR" : format] };
-  for (const { key } of scoringSettingFields) {
-    const item = saved[key];
-    if (typeof item === "number" && Number.isFinite(item)) settings[key] = item;
-  }
-  return settings;
-}
-
-function readScoringPreferences(): { format: ScoringFormat; settings: ScoringSettings } {
-  try {
-    const cookie = readCookie(scoringCookieName);
-    const stored: unknown =
-      readStorageJson(scoringStorageKey) ?? (cookie ? JSON.parse(cookie) : null);
-    if (stored === null) return { format: "PPR", settings: { ...scoringPresets.PPR } };
-    if (typeof stored === "object" && stored !== null && "format" in stored && isScoringFormat(stored.format)) {
-      const settings = completeScoringSettings("settings" in stored ? stored.settings : null, stored.format);
-      if (settings) return { format: stored.format, settings };
-    }
-    console.warn("Saved fantasy scoring preferences are invalid; using PPR defaults.");
-  } catch (error) {
-    console.warn("Could not read saved fantasy scoring preferences; using PPR defaults.", error);
-  }
-
-  return { format: "PPR", settings: { ...scoringPresets.PPR } };
-}
-
 const pageTabs: { page: Page; title: string }[] = [
   { page: "rankings", title: "Rankings" },
   { page: "lineup", title: "Lineup optimizer" },
@@ -210,16 +120,18 @@ function App() {
   const [projectionsUpdatedAt, setProjectionsUpdatedAt] = useState<Date | null>(null);
   const [isLoadingPlayers, setIsLoadingPlayers] = useState(true);
   const [playersError, setPlayersError] = useState<string | null>(null);
-  const [initialScoring] = useState(readScoringPreferences);
-  const [scoringFormat, setScoringFormat] = useState<ScoringFormat>(initialScoring.format);
-  const [settings, setSettings] = useState<ScoringSettings>(initialScoring.settings);
+  const {
+    preferences,
+    syncStatus,
+    syncError,
+    retrySync,
+    setScoring,
+    setExcludedPlayers,
+  } = useUserSettings();
+  const scoringFormat = preferences.scoring.format;
+  const settings = preferences.scoring.settings;
+  const excludedPlayers = preferences.excludedPlayers;
   const [isScoringMenuOpen, setIsScoringMenuOpen] = useState(false);
-  const [initialExcluded] = useState(readExcludedPlayers);
-  const [excludedPlayers, setExcludedPlayers] = useState<ExcludedPlayer[]>(initialExcluded.players);
-  const [pendingExcluded, setPendingExcluded] = useState({
-    ids: initialExcluded.pendingIds,
-    names: initialExcluded.pendingNames,
-  });
   const [isExcludedMenuOpen, setIsExcludedMenuOpen] = useState(false);
   const [excludedPosition, setExcludedPosition] = useState<"ALL" | Position>("ALL");
   const [page, setPage] = useState<Page>(currentPage);
@@ -331,34 +243,6 @@ function App() {
     return () => controller.abort();
   }, [hasRequestedTeams]);
 
-  // Fill in details for exclusions saved by older versions (cookie IDs or names only).
-  useEffect(() => {
-    if (players.length === 0) return;
-    if (pendingExcluded.ids.length === 0 && pendingExcluded.names.length === 0) return;
-    const migrated = players
-      .filter(
-        (player) =>
-          pendingExcluded.ids.includes(player.id) || pendingExcluded.names.includes(player.name),
-      )
-      .map(({ id, name, position, team }) => ({ id, name, position, team }));
-    setExcludedPlayers((current) => [
-      ...current,
-      ...migrated.filter((player) => !current.some((item) => item.id === player.id)),
-    ]);
-    setPendingExcluded({ ids: [], names: [] });
-    deleteCookie(excludedPlayersCookieName);
-    removeStorageItem(legacyExcludedNamesStorageKey);
-  }, [pendingExcluded, players]);
-
-  useEffect(() => {
-    writeStorageJson(scoringStorageKey, { format: scoringFormat, settings });
-    deleteCookie(scoringCookieName);
-  }, [scoringFormat, settings]);
-
-  useEffect(() => {
-    writeStorageJson(excludedPlayersStorageKey, excludedPlayers);
-  }, [excludedPlayers]);
-
   function excludePlayer({ id, name, position, team }: Player | SeasonPlayer) {
     setExcludedPlayers((current) =>
       current.some((item) => item.id === id) ? current : [...current, { id, name, position, team }],
@@ -370,13 +254,14 @@ function App() {
   }
 
   function selectScoringFormat(format: Exclude<ScoringFormat, "Custom">) {
-    setScoringFormat(format);
-    setSettings({ ...scoringPresets[format] });
+    setScoring({ format, settings: { ...scoringPresets[format] } });
   }
 
   function updateScoringSetting(key: ScoringSettingKey, value: string) {
-    setScoringFormat("Custom");
-    setSettings((current) => ({ ...current, [key]: value === "" ? 0 : Number(value) }));
+    setScoring((current) => ({
+      format: "Custom",
+      settings: { ...current.settings, [key]: value === "" ? 0 : Number(value) },
+    }));
   }
 
   const excludedSet = useMemo(
@@ -556,6 +441,10 @@ function App() {
               href={tab.page === "rankings" ? rankingsHref(position, rankingType) : pageHref(tab.page)}
               className={page === tab.page ? "page-tab active" : "page-tab"}
               aria-current={page === tab.page ? "page" : undefined}
+              onClick={(event) => {
+                // Staying on Compare shouldn't wipe the currently selected players from the URL.
+                if (tab.page === "compare" && page === "compare") event.preventDefault();
+              }}
             >
               {tab.title}
             </a>
@@ -563,6 +452,18 @@ function App() {
         </nav>
         {session && (
           <div className="account">
+            {syncStatus === "loading" || syncStatus === "saving" ? (
+              <span className="sync-status" role="status">Syncing…</span>
+            ) : syncStatus === "synced" ? (
+              <span className="sync-status synced" title="Settings synced to your account">Synced</span>
+            ) : syncStatus === "error" ? (
+              <span className="sync-status error" role="alert" title={syncError ?? "Could not sync settings."}>
+                Sync failed{" "}
+                <button type="button" className="sync-retry" onClick={retrySync}>
+                  Retry
+                </button>
+              </span>
+            ) : null}
             <span className="account-email">{session.user.email}</span>
             <button type="button" className="row-action" onClick={() => signOut()}>
               Sign out
@@ -891,7 +792,7 @@ function App() {
                       className="row-action"
                       aria-label={`compare ${player.name}`}
                       onClick={() => {
-                        window.location.hash = `#/compare?player=${player.id}`;
+                        window.location.hash = compareAddPlayerHref(player.id);
                       }}
                     >
                       Compare

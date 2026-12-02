@@ -5,12 +5,21 @@ import type { TeamProjection } from "./api/teams";
 import { teamCode } from "./teams";
 import { formatStat, getPointsBreakdown, type ScoringSettings } from "./scoring";
 import { marketInfo } from "./markets";
-import { comparePlayerParam } from "./routes";
-import { readStorageJson, writeStorageJson } from "./storage";
+import {
+  comparePlayerParam,
+  comparePlayersParam,
+  currentPage,
+  maxComparePlayers,
+  pushComparePlayersHash,
+  replaceComparePlayersHash,
+} from "./routes";
 import { MarketOverlayChart, type OverlaySeries } from "./MarketOverlayChart";
 
-const maxPlayers = 5;
-const storageKey = "fantasy-compare-players";
+const maxPlayers = maxComparePlayers;
+
+function sameIds(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((id, index) => id === b[index]);
+}
 
 type SavedPlayer = Pick<Player, "id" | "name" | "position" | "team" | "opponent">;
 
@@ -24,37 +33,6 @@ export type ComparedPlayer = {
   markets?: PlayerMarket[];
   hasProjection: boolean;
 };
-
-function isSavedPlayer(value: unknown): value is SavedPlayer {
-  if (typeof value !== "object" || value === null) return false;
-  const candidate = value as Record<string, unknown>;
-  return (
-    typeof candidate.id === "string" &&
-    typeof candidate.name === "string" &&
-    typeof candidate.position === "string" &&
-    typeof candidate.team === "string" &&
-    (candidate.opponent === undefined || typeof candidate.opponent === "string")
-  );
-}
-
-function readSavedPlayers(): SavedPlayer[] {
-  const stored = readStorageJson(storageKey);
-  if (!Array.isArray(stored)) return [];
-  return stored
-    .filter(isSavedPlayer)
-    .slice(0, maxPlayers)
-    .map(({ id, name, position, team, opponent }) => ({
-      id,
-      name,
-      position,
-      team,
-      opponent: opponent ?? "",
-    }));
-}
-
-function writeSavedPlayers(players: SavedPlayer[]) {
-  writeStorageJson(storageKey, players);
-}
 
 // The full player list is large and rarely changes, so it's fetched once per page load and
 // shared across visits to this tab.
@@ -122,8 +100,11 @@ export function ComparePlayers({
   const [playerListError, setPlayerListError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [highlightedIndex, setHighlightedIndex] = useState(0);
-  // Saved picks persist across visits; stats and markets always come from live projections.
-  const [savedPlayers, setSavedPlayers] = useState<SavedPlayer[]>(readSavedPlayers);
+  // In-memory metadata cache for players added during this session that lack a projection.
+  const [knownPlayersById, setKnownPlayersById] = useState<Map<string, SavedPlayer>>(() => new Map());
+  // Selected player IDs are URL-routable (#/compare?players=id1,id2).
+  const [selectedIds, setSelectedIds] = useState<string[]>(() => comparePlayersParam() ?? []);
+  const [pendingAddPlayerId, setPendingAddPlayerId] = useState<string | null>(comparePlayerParam);
   const [teamDetailsExpanded, setTeamDetailsExpanded] = useState(false);
   // Legend interactions: ⌘/Ctrl-click toggles a player dulled (multi-select); plain click shows only that player (click again to show all).
   const [dulledPlayerIds, setDulledPlayerIds] = useState<ReadonlySet<string>>(new Set());
@@ -167,41 +148,78 @@ export function ComparePlayers({
     () => new Map(players.map((player) => [player.id, player])),
     [players],
   );
+  const playerListById = useMemo(
+    () => new Map((playerList ?? []).map((player) => [player.id, player])),
+    [playerList],
+  );
+
+  // Follow browser Back/Forward navigation and manual URL edits while on the Compare page.
+  useEffect(() => {
+    const onHashChange = () => {
+      if (currentPage() !== "compare") return;
+      const addPlayer = comparePlayerParam();
+      if (addPlayer) {
+        const fromUrl = comparePlayersParam();
+        if (fromUrl !== null) {
+          setSelectedIds((current) => (sameIds(current, fromUrl) ? current : fromUrl));
+        }
+        setPendingAddPlayerId(addPlayer);
+        return;
+      }
+      setPendingAddPlayerId(null);
+      const fromUrl = comparePlayersParam() ?? [];
+      setSelectedIds((current) => (sameIds(current, fromUrl) ? current : fromUrl));
+    };
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, []);
 
   // A "Compare" button from another page can land here with `?player=<id>` in the hash.
-  // Add that player on arrival, then drop the query so the URL reads `#/compare`.
-  // The query is only stripped once the player is found, or once both data sources have
+  // Add that player on arrival, then replace the URL with `#/compare?players=<ids>`.
+  // The query is only rewritten once the player is found, or once both data sources have
   // finished loading and the player genuinely doesn't exist.
   useEffect(() => {
-    const param = comparePlayerParam();
-    if (!param) return;
-    const target = projectionsById.get(param) ?? playerList?.find((p) => p.id === param);
+    if (!pendingAddPlayerId) return;
+    const target =
+      projectionsById.get(pendingAddPlayerId) ??
+      playerListById.get(pendingAddPlayerId) ??
+      knownPlayersById.get(pendingAddPlayerId);
     if (!target) {
-      if (isLoading || playerList === null) return;
-      history.replaceState(null, "", "#/compare");
+      if (isLoading || (playerList === null && playerListError === null)) return;
+      setPendingAddPlayerId(null);
+      replaceComparePlayersHash(selectedIds);
       return;
     }
-    setSavedPlayers((current) => {
-      if (current.length >= maxPlayers || current.some((saved) => saved.id === target.id)) {
-        return current;
-      }
-      return [
-        ...current,
-        {
-          id: target.id,
-          name: target.name,
-          position: target.position,
-          team: target.team,
-          opponent: "opponent" in target ? (target.opponent as string) ?? "" : "",
-        },
-      ];
+    const nextSaved: SavedPlayer = {
+      id: target.id,
+      name: target.name,
+      position: target.position,
+      team: target.team,
+      opponent: "opponent" in target ? (target.opponent as string) ?? "" : "",
+    };
+    setKnownPlayersById((current) => {
+      if (current.has(target.id)) return current;
+      const next = new Map(current);
+      next.set(target.id, nextSaved);
+      return next;
     });
-    try {
-      history.replaceState(null, "", "#/compare");
-    } catch {
-      // Ignore: the URL is cosmetic here.
-    }
-  }, [isLoading, playerList, projectionsById]);
+    const nextIds =
+      selectedIds.length >= maxPlayers || selectedIds.includes(target.id)
+        ? selectedIds
+        : [...selectedIds, target.id];
+    setSelectedIds(nextIds);
+    setPendingAddPlayerId(null);
+    replaceComparePlayersHash(nextIds);
+  }, [
+    pendingAddPlayerId,
+    isLoading,
+    playerList,
+    playerListError,
+    projectionsById,
+    playerListById,
+    knownPlayersById,
+    selectedIds,
+  ]);
 
   // project-teams returns raw team codes; normalize both sides to match /players.
   const teamsByTeam = useMemo(
@@ -213,10 +231,10 @@ export function ComparePlayers({
   // allowing users to view them and remove them from comparison.
   const compared = useMemo<ComparedPlayer[]>(
     () =>
-      savedPlayers.map((saved) => {
-        const projection = projectionsById.get(saved.id);
+      selectedIds.flatMap((id): ComparedPlayer[] => {
+        const projection = projectionsById.get(id);
         if (projection) {
-          return {
+          return [{
             id: projection.id,
             name: projection.name,
             position: projection.position,
@@ -225,26 +243,49 @@ export function ComparePlayers({
             stats: projection.stats,
             markets: projection.markets,
             hasProjection: true,
-          };
+          }];
         }
-        return {
-          id: saved.id,
-          name: saved.name,
-          position: saved.position as Position,
-          team: saved.team,
-          opponent: saved.opponent,
-          hasProjection: false,
-        };
+        const listed = playerListById.get(id);
+        if (listed) {
+          return [{
+            id: listed.id,
+            name: listed.name,
+            position: listed.position,
+            team: listed.team,
+            opponent: knownPlayersById.get(id)?.opponent ?? "",
+            hasProjection: false,
+          }];
+        }
+        const saved = knownPlayersById.get(id);
+        if (saved) {
+          return [{
+            id: saved.id,
+            name: saved.name,
+            position: saved.position as Position,
+            team: saved.team,
+            opponent: saved.opponent,
+            hasProjection: false,
+          }];
+        }
+        return [];
       }),
-    [savedPlayers, projectionsById],
+    [selectedIds, projectionsById, playerListById, knownPlayersById],
   );
   const comparedIdList = useMemo(() => compared.map((player) => player.id), [compared]);
+  const hasUnresolvedIds = compared.length < selectedIds.length;
+  const isResolvingUrlPlayers =
+    hasUnresolvedIds && (isLoading || (playerList === null && playerListError === null));
 
+  // Once both projections and the full player list have loaded, drop any invalid player IDs
+  // that came from the URL and clean up the address bar.
   useEffect(() => {
-    writeSavedPlayers(savedPlayers);
-  }, [savedPlayers]);
+    if (!hasUnresolvedIds || isLoading || playerList === null) return;
+    const validIds = compared.map((player) => player.id);
+    setSelectedIds(validIds);
+    replaceComparePlayersHash(validIds);
+  }, [hasUnresolvedIds, isLoading, playerList, compared]);
 
-  const comparedIds = useMemo(() => new Set(savedPlayers.map((player) => player.id)), [savedPlayers]);
+  const comparedIds = useMemo(() => new Set(selectedIds), [selectedIds]);
 
   // Search the full player list; names starting with the query come first.
   const suggestions = useMemo(() => {
@@ -264,26 +305,36 @@ export function ComparePlayers({
   }, [suggestions.length]);
 
   function addPlayer(player: ListedPlayer) {
+    if (selectedIds.length >= maxPlayers || selectedIds.includes(player.id)) {
+      setQuery("");
+      setHighlightedIndex(0);
+      return;
+    }
     const projection = projectionsById.get(player.id);
-    setSavedPlayers((current) => {
-      if (current.length >= maxPlayers || current.some((saved) => saved.id === player.id)) return current;
-      return [
-        ...current,
-        {
-          id: player.id,
-          name: player.name,
-          position: player.position,
-          team: player.team,
-          opponent: projection?.opponent ?? "",
-        },
-      ];
+    const nextSaved: SavedPlayer = {
+      id: player.id,
+      name: player.name,
+      position: player.position,
+      team: player.team,
+      opponent: projection?.opponent ?? "",
+    };
+    setKnownPlayersById((current) => {
+      const next = new Map(current);
+      next.set(player.id, nextSaved);
+      return next;
     });
+    const nextIds = [...selectedIds, player.id];
+    setSelectedIds(nextIds);
+    pushComparePlayersHash(nextIds);
     setQuery("");
     setHighlightedIndex(0);
   }
 
   function removePlayer(id: string) {
-    setSavedPlayers((current) => current.filter((player) => player.id !== id));
+    const nextIds = selectedIds.filter((existingId) => existingId !== id);
+    if (sameIds(nextIds, selectedIds)) return;
+    setSelectedIds(nextIds);
+    pushComparePlayersHash(nextIds);
   }
 
   // Points breakdown per compared player, keyed by stat for row alignment; each item also
@@ -508,7 +559,7 @@ export function ComparePlayers({
 
       {compared.length === 0 ? (
         <p className="empty-state">
-          {isLoading
+          {isLoading || isResolvingUrlPlayers
             ? "Loading player projections…"
             : "Search above to add players to compare."}
         </p>

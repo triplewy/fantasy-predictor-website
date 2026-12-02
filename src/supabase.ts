@@ -47,8 +47,16 @@ export async function authHeaders(): Promise<Record<string, string>> {
 }
 
 /** Fetch an edge function as the signed-in user; 401/403 become AccessDeniedError. */
-export async function fetchAsUser(url: URL | string, signal?: AbortSignal): Promise<Response> {
-  const response = await fetch(url, { signal, headers: await authHeaders() });
+export async function fetchAsUser(
+  url: URL | string,
+  options?: AbortSignal | RequestInit,
+): Promise<Response> {
+  const init: RequestInit = options instanceof AbortSignal ? { signal: options } : (options ?? {});
+  const headers = new Headers(init.headers);
+  for (const [key, value] of Object.entries(await authHeaders())) {
+    headers.set(key, value);
+  }
+  const response = await fetch(url, { ...init, headers });
   if (response.status === 401) {
     // Token rejected (expired or revoked): sign out so the sign-in screen comes back.
     await supabase.auth.signOut();

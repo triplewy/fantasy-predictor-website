@@ -7,11 +7,13 @@
  *   #/rankings/season/qb … /dst    Season rankings filtered to a position tab (dst = D/ST)
  *   #/lineup-optimizer             Lineup optimizer
  *   #/compare                      Compare players
+ *   #/compare?players=<id1>,<id2>  Compare specific players (up to 5, comma-separated IDs)
  *   #/compare?player=<id>          Compare players, adding that player on arrival
  */
 export type Page = "rankings" | "lineup" | "compare";
 export type RankingType = "weekly" | "season";
 export type PositionFilter = "ALL" | "QB" | "RB" | "WR" | "TE" | "FLEX" | "K" | "DST";
+export const maxComparePlayers = 5;
 
 const positionSlugs: Record<PositionFilter, string> = {
   ALL: "",
@@ -50,10 +52,17 @@ function isRouteHash(hash: string) {
 
 type Route = { page: Page; rankingType: RankingType; position: PositionFilter };
 
-/** The query string portion of a hash ("" when absent), e.g. "?player=123". */
-function queryFor(hash: string): string {
-  const index = hash.indexOf("?");
-  return index === -1 ? "" : hash.slice(index);
+function normalizeComparePlayerIds(ids: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const raw of ids) {
+    const id = raw.trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    result.push(id);
+    if (result.length >= maxComparePlayers) break;
+  }
+  return result;
 }
 
 /** Parse a route hash (case-insensitive). Unknown routes and positions fall back to Weekly Rankings/All. */
@@ -78,23 +87,80 @@ function hashFor({ page, rankingType, position }: Route): string {
   return position === "ALL" ? base : `${base}/${positionSlugs[position]}`;
 }
 
-/** Canonical hash for a route, preserving the ?player= query on #/compare. */
+/** URL for Compare players, optionally with selected player IDs, e.g. "#/compare?players=4046,6794". */
+export function compareHref(playerIds?: readonly string[]): string {
+  const uniqueIds = normalizeComparePlayerIds(playerIds ?? []);
+  if (uniqueIds.length === 0) return pageHashes.compare;
+  return `${pageHashes.compare}?players=${uniqueIds.map(encodeURIComponent).join(",")}`;
+}
+
+/** URL to navigate to Compare players and add a single player to the current selection. */
+export function compareAddPlayerHref(playerId: string): string {
+  return `${pageHashes.compare}?player=${encodeURIComponent(playerId)}`;
+}
+
+/**
+ * The `?players=<id1>,<id2>` query on #/compare, if present.
+ * Returns `null` when the `players` param is absent.
+ */
+export function comparePlayersParam(hash: string = window.location.hash): string[] | null {
+  if (parseHash(hash).page !== "compare") return null;
+  const index = hash.indexOf("?");
+  if (index === -1) return null;
+  const params = new URLSearchParams(hash.slice(index + 1));
+  if (!params.has("players")) return null;
+  const rawIds = params.getAll("players").flatMap((value) => value.split(","));
+  return normalizeComparePlayerIds(rawIds);
+}
+
+/** The `?player=<id>` query on #/compare, if any. */
+export function comparePlayerParam(hash: string = window.location.hash): string | null {
+  if (parseHash(hash).page !== "compare") return null;
+  const index = hash.indexOf("?");
+  if (index === -1) return null;
+  const value = new URLSearchParams(hash.slice(index + 1)).get("player")?.trim();
+  return value ? value : null;
+}
+
+/** Canonical hash for a route, preserving compare query params on #/compare. */
 function canonicalHash(hash: string): string {
   const route = parseHash(hash);
   const canonical = hashFor(route);
-  return route.page === "compare" ? canonical + queryFor(hash) : canonical;
+  if (route.page !== "compare") return canonical;
+  const addPlayer = comparePlayerParam(hash);
+  const players = comparePlayersParam(hash);
+  if (addPlayer) {
+    return players && players.length > 0
+      ? `${compareHref(players)}&player=${encodeURIComponent(addPlayer)}`
+      : compareAddPlayerHref(addPlayer);
+  }
+  if (players && players.length > 0) {
+    return compareHref(players);
+  }
+  return canonical;
 }
 
 function pageForHash(hash: string): Page {
   return parseHash(hash).page;
 }
 
-/** The `?player=<id>` query on #/compare, if any. */
-export function comparePlayerParam(): string | null {
-  const { hash } = window.location;
-  const index = hash.indexOf("?");
-  if (index === -1) return null;
-  return new URLSearchParams(hash.slice(index + 1)).get("player");
+/** Update the compare URL without adding a history entry (e.g. normalizing or restoring saved picks). */
+export function replaceComparePlayersHash(playerIds: readonly string[]) {
+  const next = compareHref(playerIds);
+  if (window.location.hash === next) return;
+  const { pathname, search } = window.location;
+  try {
+    window.history.replaceState(window.history.state, "", `${pathname}${search}${next}`);
+  } catch {
+    // Ignore: the URL update is best-effort.
+  }
+}
+
+/** Navigate to a compare URL, pushing a history entry so browser Back/Forward works. */
+export function pushComparePlayersHash(playerIds: readonly string[]) {
+  const next = compareHref(playerIds);
+  if (window.location.hash === next) return;
+  window.location.hash = next;
 }
 
 export function currentPage(): Page {

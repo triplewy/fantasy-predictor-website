@@ -899,6 +899,30 @@ td.breakdown {
   white-space: nowrap;
 }
 
+.sync-status {
+  flex: none;
+  color: #7a827d;
+  font-size: 11px;
+}
+
+.sync-status.synced {
+  color: #4a6b57;
+}
+
+.sync-status.error {
+  color: #b43c3c;
+}
+
+.sync-retry {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-size: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
 .lineup-body {
   padding: 4px 22px 22px;
 }

@@ -1,11 +1,10 @@
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
 import { getAllPlayers, type ListedPlayer } from "./api/players";
-import type { Player, Position } from "./api/rankings";
 import { currentNflWeek } from "./nflWeek";
+import { compareAddPlayerHref } from "./routes";
 import { getPointsBreakdown, type ScoringSettings } from "./scoring";
 import { useRosterProjections, type PlayerProjection } from "./useRosterProjections";
 import {
-  isSavedLineup,
   lineupFromOptimal,
   lineupPresets,
   optimizeLineup,
@@ -18,25 +17,12 @@ import {
   startPlayer,
   type LineupFormat,
   type RosterPlayer,
-  type SavedLineup,
   type SlotType,
 } from "./lineup";
-import { readStorageJson, writeStorageJson } from "./storage";
-
-type SavedRosterPlayer = Pick<Player, "id" | "name" | "position" | "team">;
-
-const rosterStorageKey = "fantasy-my-team";
-const formatStorageKey = "fantasy-lineup-format";
-/** The user's own starters and bench (start/sit choices), separate from the team list. */
-const lineupStorageKey = "fantasy-my-lineup";
-
-function readLineup(): SavedLineup | null {
-  const stored = readStorageJson(lineupStorageKey);
-  return isSavedLineup(stored) ? stored : null;
-}
+import { maxSlotsPerType } from "./api/userSettings";
+import { useUserSettings } from "./useUserSettings";
 
 const shortSlotLabel = (slot: SlotType) => (slot === "SUPERFLEX" ? "SFLEX" : slot);
-const positions: Position[] = ["QB", "RB", "WR", "TE", "K"];
 
 // The full player list is large and rarely changes, so it's fetched once per page load and
 // shared across visits to this tab.
@@ -47,43 +33,6 @@ function loadPlayerList() {
     throw error;
   });
   return playerListRequest;
-}
-const maxSlotsPerType = 4;
-
-// Placeholder stats for the lines panel when a player has a game but no lines yet.
-
-function isSavedRosterPlayer(value: unknown): value is SavedRosterPlayer {
-  if (typeof value !== "object" || value === null) return false;
-  const entry = value as Record<string, unknown>;
-  return (
-    typeof entry.id === "string" &&
-    typeof entry.name === "string" &&
-    typeof entry.team === "string" &&
-    positions.some((position) => position === entry.position)
-  );
-}
-
-function readRoster(): SavedRosterPlayer[] {
-  const stored = readStorageJson(rosterStorageKey);
-  return Array.isArray(stored) ? stored.filter(isSavedRosterPlayer) : [];
-}
-
-function readFormat(): LineupFormat {
-  const stored = readStorageJson(formatStorageKey);
-  const fallback = lineupPresets[0].format;
-  if (typeof stored !== "object" || stored === null) return { ...fallback };
-  const entry = stored as Record<string, unknown>;
-  return Object.fromEntries(
-    slotTypes.map((slot) => {
-      const count = entry[slot];
-      return [
-        slot,
-        typeof count === "number" && Number.isInteger(count) && count >= 0 && count <= maxSlotsPerType
-          ? count
-          : fallback[slot],
-      ];
-    }),
-  ) as LineupFormat;
 }
 
 /** Short label for a player who has no projection (yet). */
@@ -165,12 +114,17 @@ export function LineupOptimizer({
   settings: ScoringSettings;
   scoringControl: ReactNode;
 }) {
-  const [roster, setRoster] = useState<SavedRosterPlayer[]>(readRoster);
-  const [format, setFormat] = useState<LineupFormat>(readFormat);
+  const {
+    preferences,
+    setRoster,
+    setLineupFormat: setFormat,
+    setLineup: setSavedLineup,
+  } = useUserSettings();
+  const roster = preferences.roster;
+  const format = preferences.lineupFormat;
+  const savedLineup = preferences.lineup;
   const [query, setQuery] = useState("");
   const [isFormatMenuOpen, setIsFormatMenuOpen] = useState(false);
-  // null until the user (or the first optimal fill) sets a lineup.
-  const [savedLineup, setSavedLineup] = useState<SavedLineup | null>(readLineup);
   const [playerList, setPlayerList] = useState<ListedPlayer[] | null>(null);
   const [playerListError, setPlayerListError] = useState<string | null>(null);
   // Highlighted suggestion (arrow keys); Enter adds it. -1 = none.
@@ -188,12 +142,6 @@ export function LineupOptimizer({
     };
   }, []);
   const isPlayerListLoading = playerList === null && playerListError === null;
-
-  useEffect(() => writeStorageJson(rosterStorageKey, roster), [roster]);
-  useEffect(() => writeStorageJson(formatStorageKey, format), [format]);
-  useEffect(() => {
-    if (savedLineup) writeStorageJson(lineupStorageKey, savedLineup);
-  }, [savedLineup]);
 
   const listedById = useMemo(() => new Map((playerList ?? []).map((player) => [player.id, player])), [playerList]);
   // Latest team from /players (trades, signings), falling back to the one saved when added.
@@ -438,7 +386,7 @@ export function LineupOptimizer({
                 aria-label={`Compare ${player.name}`}
                 onClick={(event) => {
                   event.stopPropagation();
-                  window.location.hash = `#/compare?player=${player.id}`;
+                  window.location.hash = compareAddPlayerHref(player.id);
                 }}
               >
                 Compare
@@ -548,7 +496,7 @@ export function LineupOptimizer({
               ))}
             </div>
             <p className="settings-note">
-              {starterCount} starters · everyone else on your team goes to the bench. Saved in this browser.
+              {starterCount} starters · everyone else on your team goes to the bench. Synced to your account.
             </p>
           </div>
         )}
@@ -659,7 +607,7 @@ export function LineupOptimizer({
           </p>
         )}
         {roster.length === 0 && (
-          <p className="lineup-note">Your team is empty. Search above to add your players; they're saved in this browser.</p>
+          <p className="lineup-note">Your team is empty. Search above to add your players; they're synced to your account.</p>
         )}
 
         <div className="lineup-table-scroll">
