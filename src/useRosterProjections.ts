@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { getGames, opponentLabel, type Game } from "./api/games";
 import { getPlayerProjections, type Player, type PlayerMarket } from "./api/rankings";
+import type { Bookmaker } from "./api/userSettings";
 import { currentNflWeek } from "./nflWeek";
 import { teamCode } from "./teams";
 
@@ -38,7 +39,10 @@ const autoRefreshAfterMs = 30 * 60 * 1000;
  * call the Rankings page uses. Players missing from the response have no lines yet; players
  * whose team has no game this week are on a bye.
  */
-export function useRosterProjections(roster: { id: string; team: string }[]) {
+export function useRosterProjections(
+  roster: { id: string; team: string }[],
+  bookmaker: Bookmaker,
+) {
   const [games, setGames] = useState<Game[] | null>(null);
   const [gamesError, setGamesError] = useState<string | null>(null);
   const [players, setPlayers] = useState<Player[] | null>(null);
@@ -68,21 +72,27 @@ export function useRosterProjections(roster: { id: string; team: string }[]) {
   }, [loadedAt, refresh]);
 
   useEffect(() => {
-    let isCurrent = true;
+    const controller = new AbortController();
+    setPlayers(null);
+    setProjectionsError(null);
     loadGames()
-      .then((loaded) => isCurrent && setGames(loaded))
+      .then((loaded) => !controller.signal.aborted && setGames(loaded))
       .catch((error: unknown) => {
-        if (isCurrent) setGamesError(error instanceof Error ? error.message : "Could not load this week's games.");
+        if (!controller.signal.aborted) {
+          setGamesError(error instanceof Error ? error.message : "Could not load this week's games.");
+        }
       });
-    getPlayerProjections(currentNflWeek())
-      .then(({ players: loadedPlayers }) => isCurrent && setPlayers(loadedPlayers))
+    getPlayerProjections(currentNflWeek(), bookmaker, controller.signal)
+      .then(({ players: loadedPlayers }) => !controller.signal.aborted && setPlayers(loadedPlayers))
       .catch((error: unknown) => {
-        if (isCurrent) setProjectionsError(error instanceof Error ? error.message : "Could not load player projections.");
+        if (!controller.signal.aborted) {
+          setProjectionsError(error instanceof Error ? error.message : "Could not load player projections.");
+        }
       });
     return () => {
-      isCurrent = false;
+      controller.abort();
     };
-  }, [refreshCount]);
+  }, [refreshCount, bookmaker]);
 
   const gameByTeam = useMemo(() => {
     const map = new Map<string, Game>();

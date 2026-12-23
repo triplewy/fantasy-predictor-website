@@ -884,6 +884,63 @@ td.breakdown {
   outline-offset: 2px;
 }
 
+.top-bar-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  min-width: 0;
+}
+
+.bookmaker-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 3px 3px 10px;
+  border: 1px solid #e0e4e1;
+  border-radius: 7px;
+  background: #fff;
+}
+
+.bookmaker-label {
+  color: #555e59;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.bookmaker-select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding: 5px 26px 5px 10px;
+  border: 1px solid #2f5a3d;
+  border-radius: 5px;
+  background-color: #2f5a3d;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%23ffffff' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 8px center;
+  color: #fff;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.bookmaker-select:hover {
+  background-color: #264a32;
+  border-color: #264a32;
+}
+
+.bookmaker-select:focus-visible {
+  outline: 2px solid #546d5d;
+  outline-offset: 2px;
+}
+
+.bookmaker-select option {
+  background: #fff;
+  color: #242a27;
+  font-weight: 500;
+}
+
 .account {
   display: flex;
   align-items: center;

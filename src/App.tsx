@@ -14,6 +14,7 @@ import {
   type PositionFilter,
   type RankingType,
 } from "./routes";
+import { bookmakers, type Bookmaker } from "./api/userSettings";
 import { useUserSettings } from "./useUserSettings";
 import {
   formatStat,
@@ -125,9 +126,11 @@ function App() {
     syncStatus,
     syncError,
     retrySync,
+    setBookmaker,
     setScoring,
     setExcludedPlayers,
   } = useUserSettings();
+  const bookmaker = preferences.bookmaker;
   const scoringFormat = preferences.scoring.format;
   const settings = preferences.scoring.settings;
   const excludedPlayers = preferences.excludedPlayers;
@@ -161,13 +164,15 @@ function App() {
     if (page === "rankings" || page === "compare") setHasRequestedProjections(true);
   }, [page]);
 
-  // Load weekly projections once; season projections are fetched separately when the
-  // Season tab is selected so switching tabs doesn't refetch the weekly data.
+  // Load weekly projections for the active bookmaker; season projections are fetched
+  // separately when the Season tab is selected so switching tabs doesn't refetch weekly data.
   useEffect(() => {
     if (!hasRequestedProjections) return;
     const controller = new AbortController();
+    setIsLoadingPlayers(true);
+    setPlayersError(null);
 
-    getPlayerProjections(queriedWeek, controller.signal)
+    getPlayerProjections(queriedWeek, bookmaker, controller.signal)
       .then(({ players: loadedPlayers, week, updatedAt }) => {
         setPlayers(loadedPlayers);
         setProjectionWeek(week);
@@ -184,7 +189,7 @@ function App() {
       });
 
     return () => controller.abort();
-  }, [hasRequestedProjections, queriedWeek]);
+  }, [hasRequestedProjections, queriedWeek, bookmaker]);
 
   const [hasRequestedSeason, setHasRequestedSeason] = useState(false);
   const [isLoadingSeason, setIsLoadingSeason] = useState(false);
@@ -450,26 +455,43 @@ function App() {
             </a>
           ))}
         </nav>
-        {session && (
-          <div className="account">
-            {syncStatus === "loading" || syncStatus === "saving" ? (
-              <span className="sync-status" role="status">Syncing…</span>
-            ) : syncStatus === "synced" ? (
-              <span className="sync-status synced" title="Settings synced to your account">Synced</span>
-            ) : syncStatus === "error" ? (
-              <span className="sync-status error" role="alert" title={syncError ?? "Could not sync settings."}>
-                Sync failed{" "}
-                <button type="button" className="sync-retry" onClick={retrySync}>
-                  Retry
-                </button>
-              </span>
-            ) : null}
-            <span className="account-email">{session.user.email}</span>
-            <button type="button" className="row-action" onClick={() => signOut()}>
-              Sign out
-            </button>
-          </div>
-        )}
+        <div className="top-bar-controls">
+          <label className="bookmaker-toggle">
+            <span className="bookmaker-label">Bookmaker</span>
+            <select
+              className="bookmaker-select"
+              value={bookmaker}
+              aria-label="Bookmaker for player projections"
+              onChange={(event) => setBookmaker(event.currentTarget.value as Bookmaker)}
+            >
+              {bookmakers.map((option) => (
+                <option key={option} value={option}>
+                  {option}
+                </option>
+              ))}
+            </select>
+          </label>
+          {session && (
+            <div className="account">
+              {syncStatus === "loading" || syncStatus === "saving" ? (
+                <span className="sync-status" role="status">Syncing…</span>
+              ) : syncStatus === "synced" ? (
+                <span className="sync-status synced" title="Settings synced to your account">Synced</span>
+              ) : syncStatus === "error" ? (
+                <span className="sync-status error" role="alert" title={syncError ?? "Could not sync settings."}>
+                  Sync failed{" "}
+                  <button type="button" className="sync-retry" onClick={retrySync}>
+                    Retry
+                  </button>
+                </span>
+              ) : null}
+              <span className="account-email">{session.user.email}</span>
+              <button type="button" className="row-action" onClick={() => signOut()}>
+                Sign out
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
       {page === "lineup" ? (

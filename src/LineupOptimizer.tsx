@@ -120,6 +120,7 @@ export function LineupOptimizer({
     setLineupFormat: setFormat,
     setLineup: setSavedLineup,
   } = useUserSettings();
+  const bookmaker = preferences.bookmaker;
   const roster = preferences.roster;
   const format = preferences.lineupFormat;
   const savedLineup = preferences.lineup;
@@ -150,7 +151,7 @@ export function LineupOptimizer({
     [roster, listedById],
   );
   const { projections, gamesError, isLoadingGames, hasNoGames, loadedAt } =
-    useRosterProjections(rosterWithTeams);
+    useRosterProjections(rosterWithTeams, bookmaker);
   const now = useNow();
 
   // How fresh the lineup's odds are: newest and oldest of each player's latest line update.

@@ -13,6 +13,7 @@ import {
   defaultUserPreferences,
   getUserSettings,
   saveUserSettings,
+  type Bookmaker,
   type ExcludedPlayer,
   type SavedRosterPlayer,
   type ScoringPreferences,
@@ -30,6 +31,7 @@ export type UserSettingsContextValue = {
   syncStatus: SyncStatus;
   syncError: string | null;
   retrySync: () => void;
+  setBookmaker: (next: Updater<Bookmaker>) => void;
   setScoring: (next: Updater<ScoringPreferences>) => void;
   setExcludedPlayers: (next: Updater<ExcludedPlayer[]>) => void;
   setRoster: (next: Updater<SavedRosterPlayer[]>) => void;
@@ -221,6 +223,10 @@ export function UserSettingsProvider({ children }: { children: ReactNode }) {
     }
   }, [flushSave]);
 
+  const setBookmaker = useCallback(
+    (next: Updater<Bookmaker>) => updateKey("bookmaker", next),
+    [updateKey],
+  );
   const setScoring = useCallback(
     (next: Updater<ScoringPreferences>) => updateKey("scoring", next),
     [updateKey],
@@ -248,6 +254,7 @@ export function UserSettingsProvider({ children }: { children: ReactNode }) {
       syncStatus,
       syncError,
       retrySync,
+      setBookmaker,
       setScoring,
       setExcludedPlayers,
       setRoster,
@@ -259,6 +266,7 @@ export function UserSettingsProvider({ children }: { children: ReactNode }) {
       syncStatus,
       syncError,
       retrySync,
+      setBookmaker,
       setScoring,
       setExcludedPlayers,
       setRoster,

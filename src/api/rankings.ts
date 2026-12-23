@@ -1,5 +1,6 @@
 import { fetchAsUser, functionUrl } from "../supabase";
 import { getWeeksRemaining } from "../nflWeek";
+import type { Bookmaker } from "./userSettings";
 import {
   getPointsBreakdown,
   getStatPoints,
@@ -247,14 +248,16 @@ function parseWeek(value: unknown, games: unknown): ProjectionWeek | null {
   return { start, end, games: typeof games === "number" ? games : 0 };
 }
 
-/** Projections for the NFL week [from, to); the API takes both as ISO 8601 timestamps. */
+/** Projections for the NFL week [from, to); the API takes both as ISO 8601 timestamps and an optional bookmaker. */
 export async function getPlayerProjections(
   week: { from: Date; to: Date },
+  bookmaker?: Bookmaker,
   signal?: AbortSignal,
 ): Promise<PlayerProjections> {
   const url = functionUrl("project-players");
   url.searchParams.set("from", week.from.toISOString());
   url.searchParams.set("to", week.to.toISOString());
+  if (bookmaker) url.searchParams.set("bookmaker", bookmaker);
   const response = await fetchAsUser(url, signal);
   if (!response.ok) {
     throw new Error(`Could not load player projections (server returned ${response.status}).`);

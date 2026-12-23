@@ -14,6 +14,11 @@ import {
 } from "../scoring";
 import { fetchAsUser, functionUrl } from "../supabase";
 
+export type Bookmaker = "DraftKings" | "Kalshi";
+
+export const bookmakers: readonly Bookmaker[] = ["DraftKings", "Kalshi"];
+export const defaultBookmaker: Bookmaker = "DraftKings";
+
 export type ScoringPreferences = {
   format: ScoringFormat;
   settings: ScoringSettings;
@@ -27,6 +32,7 @@ export type ExcludedPlayer = Pick<Player, "id" | "name" | "position" | "team">;
 export type SavedRosterPlayer = Pick<Player, "id" | "name" | "position" | "team">;
 
 export type UserPreferences = {
+  bookmaker: Bookmaker;
   scoring: ScoringPreferences;
   excludedPlayers: ExcludedPlayer[];
   roster: SavedRosterPlayer[];
@@ -70,8 +76,17 @@ export function defaultLineupFormat(): LineupFormat {
   return { ...lineupPresets[0].format };
 }
 
+function parseBookmaker(value: unknown): Bookmaker | null {
+  if (typeof value !== "string") return null;
+  const normalized = value.trim().toLowerCase();
+  if (normalized === "draftkings") return "DraftKings";
+  if (normalized === "kalshi") return "Kalshi";
+  return null;
+}
+
 export function defaultUserPreferences(): UserPreferences {
   return {
+    bookmaker: defaultBookmaker,
     scoring: defaultScoringPreferences(),
     excludedPlayers: [],
     roster: [],
@@ -128,6 +143,7 @@ export function parseRemotePreferences(value: unknown): UserPreferences {
   if (!isRecord(value)) return defaults;
 
   return {
+    bookmaker: parseBookmaker(value.bookmaker) ?? defaults.bookmaker,
     scoring: parseScoringPreferences(value.scoring) ?? defaults.scoring,
     excludedPlayers: parseExcludedPlayers(value.excludedPlayers) ?? defaults.excludedPlayers,
     roster: parseRoster(value.roster) ?? defaults.roster,
